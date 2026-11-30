@@ -53,6 +53,26 @@ def ultima_sessione(ev):
         return None
 
 
+def eventi_stagione(st):
+    """AGGIUNTA (30/11): eventi di una stagione dall'host results; se non risponde, dal broadcast
+    (events?seasonYear=, ~0,5 MB: va bene da GitHub, MAI dal display, trappola 4), coi campi che servono qui."""
+    try:
+        e = requests.get(f"{RESULTS}/results/events", params={"seasonUuid": st["id"]}, headers=HEADERS, timeout=20)
+        e.raise_for_status()
+        return lista(e.json(), "events")
+    except (requests.RequestException, ValueError) as x:
+        print(f"calendario {st.get('year')} non letto dai results ({x}): provo il broadcast", file=sys.stderr)
+    try:
+        b = requests.get(f"{BROADCAST}/events", params={"seasonYear": st.get("year")}, headers=HEADERS, timeout=60)
+        b.raise_for_status()
+        return [{"short_name": x.get("shortname"), "date_start": x.get("date_start"), "date_end": x.get("date_end"),
+                 "toad_api_uuid": x.get("id"), "test": x.get("kind") == "TEST"} for x in lista(b.json(), "events")]
+    except (requests.RequestException, ValueError) as x:
+        print(f"::error::calendario {st.get('year')} non letto nemmeno dal broadcast ({x}): stagione saltata",
+              file=sys.stderr)
+        return []
+
+
 def main():
     adesso = datetime.now(timezone.utc)
     s = requests.get(f"{RESULTS}/results/seasons", headers=HEADERS, timeout=20)
@@ -63,11 +83,16 @@ def main():
     # Valencia sta nella stagione dell'anno dopo (VC1 del 18/11/2025 era nella 2026). Prima i test si
     # saltavano e si guardava solo la stagione corrente: il test di dicembre 2026 non sarebbe stato catturato.
     # Una richiesta in piu' solo quando la stagione dopo esiste gia'.
+    # CORRETTO (30/11, cambio d'anno): la notte dopo Valencia l'API ha messo "current" sulla 2027, il cui
+    # calendario risponde 500 (pagina HTML): quando.py si fermava e il test VC1 del 1/12 non sarebbe stato
+    # catturato. Ora: stagioni dell'anno PRIMA, corrente e DOPO (la "current" non e' piu' quella del GP appena
+    # finito); una stagione che non risponde si legge dal broadcast, e se manca anche quello si salta (a log).
+    anno = cur.get("year", 0)
     eventi = []
-    for st in [cur] + [x for x in stagioni if x.get("year") == cur.get("year", 0) + 1]:
-        e = requests.get(f"{RESULTS}/results/events", params={"seasonUuid": st["id"]}, headers=HEADERS, timeout=20)
-        e.raise_for_status()
-        eventi += lista(e.json(), "events")
+    for st in [x for x in stagioni if anno - 1 <= x.get("year", 0) <= anno + 1]:
+        eventi += eventi_stagione(st)
+    if not eventi:
+        sys.exit("nessun calendario leggibile (results e broadcast): niente cattura")
     finestre = []
     for ev in eventi:
         try:
