@@ -69,10 +69,13 @@ jobs:
           # CORRETTO (30/10): la durata la dice quando.py (mai oltre la fine della finestra, vedi li'); a mano
           # vale quella scritta. Prima era sempre 345: il blocco di un GP rubava le prime ore al test del lunedi'.
           MINUTI: ${{ inputs.minuti || steps.quando.outputs.minuti || '345' }}
+          # AGGIUNTA (06/12): uuid dell'evento (vuoto se la sigla e' data a mano): la sigla dell'API cambia nel tempo
+          # (Valencia Test: VC1 -> VC2 -> VC1), l'uuid no. La cartella la sceglie cattura_weekend.py (catture_uuid.json).
+          EVENTO: ${{ steps.quando.outputs.evento }}
         run: |
-          echo "Cattura ${SIGLA} per ${MINUTI} minuti"
+          echo "Cattura ${SIGLA} (${EVENTO:-uuid non dato}) per ${MINUTI} minuti"
           # SIGINT = come Ctrl+C sul PC: lo script chiude i file e termina pulito
-          timeout -s INT "${MINUTI}m" python -u cattura_weekend.py "${SIGLA}" || true
+          timeout -s INT "${MINUTI}m" python -u cattura_weekend.py "${SIGLA}" ${EVENTO:+"${EVENTO}"} || true
 
       - name: Salva la cattura nel repository privato
         if: always() && steps.quando.outputs.sigla != ''
@@ -82,8 +85,11 @@ jobs:
         run: |
           git config user.name "Filippo Guidi"
           git config user.email "302487899+guidifilipporsm@users.noreply.github.com"
-          git add "dati/cattura_${SIGLA}"
-          git commit -q -m "Cattura ${SIGLA}: blocco GitHub Actions fino a $(date '+%d/%m %H:%M')" || { echo "niente di nuovo"; exit 0; }
+          # CORRETTO (06/12): la cartella puo' avere un nome diverso dalla sigla di oggi (evento gia' visto con
+          # un'altra sigla): la scrive cattura_weekend.py in cartella_usata.txt (non versionato)
+          CARTELLA=$(cat cartella_usata.txt 2>/dev/null || echo "dati/cattura_${SIGLA}")
+          git add "${CARTELLA}" dati/catture_uuid.json 2>/dev/null || git add "${CARTELLA}"
+          git commit -q -m "Cattura ${CARTELLA#dati/cattura_}: blocco GitHub Actions fino a $(date '+%d/%m %H:%M')" || { echo "niente di nuovo"; exit 0; }
           # CORRETTO (26/10, prima prova): lo script modifica anche dati/cattura_tmp (file di servizio, versionato)
           # e "git pull --rebase" si rifiutava di partire con modifiche non salvate: push fallito 5 volte.
           # Ora quelle modifiche si buttano (non servono) e gli errori di git si vedono nel log.

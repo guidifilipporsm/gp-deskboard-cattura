@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Weekend di gara in corso? Stampa "sigla=<SIGLA>" (formato di $GITHUB_OUTPUT) se adesso e' dentro la
+Weekend di gara in corso? Stampa "sigla=<SIGLA>" (+ "minuti=" e, AGGIUNTA 06/12, "evento=<uuid>") (formato di $GITHUB_OUTPUT) se adesso e' dentro la
 finestra di cattura di un GP, altrimenti "sigla=". Lo usa la GitHub Action di questo repository.
 
 Vale anche per i test (29/10), della stagione corrente e di quella dopo. Finestra: dal giorno PRIMA della data di inizio (le 16:00 UTC, cioe' giovedi' sera in Italia) al lunedi'
@@ -53,24 +53,50 @@ def ultima_sessione(ev):
         return None
 
 
-def eventi_stagione(st):
-    """AGGIUNTA (30/11): eventi di una stagione dall'host results; se non risponde, dal broadcast
-    (events?seasonYear=, ~0,5 MB: va bene da GitHub, MAI dal display, trappola 4), coi campi che servono qui."""
+def eventi_broadcast(anno):
+    """Eventi di una stagione dal broadcast (events?seasonYear=, ~0,5 MB: va bene da GitHub, MAI dal display,
+    trappola 4), coi campi che servono qui. None se non risponde."""
     try:
-        e = requests.get(f"{RESULTS}/results/events", params={"seasonUuid": st["id"]}, headers=HEADERS, timeout=20)
-        e.raise_for_status()
-        return lista(e.json(), "events")
-    except (requests.RequestException, ValueError) as x:
-        print(f"calendario {st.get('year')} non letto dai results ({x}): provo il broadcast", file=sys.stderr)
-    try:
-        b = requests.get(f"{BROADCAST}/events", params={"seasonYear": st.get("year")}, headers=HEADERS, timeout=60)
+        b = requests.get(f"{BROADCAST}/events", params={"seasonYear": anno}, headers=HEADERS, timeout=60)
         b.raise_for_status()
         return [{"short_name": x.get("shortname"), "date_start": x.get("date_start"), "date_end": x.get("date_end"),
                  "toad_api_uuid": x.get("id"), "test": x.get("kind") == "TEST"} for x in lista(b.json(), "events")]
     except (requests.RequestException, ValueError) as x:
-        print(f"::error::calendario {st.get('year')} non letto nemmeno dal broadcast ({x}): stagione saltata",
-              file=sys.stderr)
-        return []
+        print(f"calendario {anno} non letto dal broadcast ({x})", file=sys.stderr)
+        return None
+
+
+def eventi_stagione(st, test_dal_broadcast=False):
+    """AGGIUNTA (30/11): eventi di una stagione dall'host results; se non risponde, dal broadcast.
+    AGGIUNTA (06/12, Shakedown): con test_dal_broadcast anche i TEST che il broadcast ha e i results no (il
+    calendario results 2027 non ha lo Shakedown di Sepang). Stesso evento = stesso uuid sui due host."""
+    try:
+        e = requests.get(f"{RESULTS}/results/events", params={"seasonUuid": st["id"]}, headers=HEADERS, timeout=20)
+        e.raise_for_status()
+        evs = lista(e.json(), "events")
+    except (requests.RequestException, ValueError) as x:
+        print(f"calendario {st.get('year')} non letto dai results ({x}): provo il broadcast", file=sys.stderr)
+        evs = None
+    if evs is not None and not test_dal_broadcast:
+        return evs
+    bevs = eventi_broadcast(st.get("year"))
+    if evs is None:
+        if bevs is None:
+            print(f"::error::calendario {st.get('year')} non letto nemmeno dal broadcast: stagione saltata",
+                  file=sys.stderr)
+        return bevs or []
+    noti = {uuid_di(x) for x in evs}
+    solo_bc = [x for x in (bevs or []) if x["test"] and x["toad_api_uuid"] not in noti]
+    for x in solo_bc:
+        print(f"test {x['short_name']} solo nel broadcast ({str(x['date_start'])[:10]}): aggiunto", file=sys.stderr)
+    return evs + solo_bc
+
+
+def uuid_di(ev):
+    """AGGIUNTA (06/12): l'identita' dell'evento e' l'uuid (uguale sui due host), NON la sigla. Misurato sul
+    Valencia Test 2026: la stessa sigla e' cambiata VC1 -> VC2 -> VC1 nel giro di un giorno, su ENTRAMBI gli host,
+    e la cattura si era divisa in due cartelle."""
+    return ev.get("toad_api_uuid") or ev.get("id")
 
 
 def main():
@@ -90,7 +116,8 @@ def main():
     anno = cur.get("year", 0)
     eventi = []
     for st in [x for x in stagioni if anno - 1 <= x.get("year", 0) <= anno + 1]:
-        eventi += eventi_stagione(st)
+        # CORRETTO (06/12): test solo nel broadcast (Shakedown) per la corrente e la dopo; l'anno prima e' finito
+        eventi += eventi_stagione(st, test_dal_broadcast=st.get("year", 0) >= anno)
     if not eventi:
         sys.exit("nessun calendario leggibile (results e broadcast): niente cattura")
     finestre = []
@@ -107,20 +134,21 @@ def main():
             ultima = ultima_sessione(ev)
             if ultima:
                 a = ultima + DOPO_GARA
-        finestre.append([da, a, ev.get("short_name")])
+        finestre.append([da, a, ev.get("short_name"), uuid_di(ev)])   # MODIFICATO (06/12): + uuid
     # CORRETTO (30/10): finestre che si sovrappongono (test il giorno dopo il GP): vince il GP fino alla sua
     # fine, la finestra del test parte da li'. Prima la finestra del GP veniva tagliata.
     finestre.sort(key=lambda f: f[0])
     for prima, dopo in zip(finestre, finestre[1:]):
         if dopo[0] < prima[1]:
             dopo[0] = prima[1]
-    for da, a, sigla in finestre:
+    for da, a, sigla, uuid in finestre:
         if da <= adesso < a:
             minuti = min(MINUTI_MAX, int((a - adesso).total_seconds() // 60))
             if minuti < MINUTI_MIN:
                 break   # finestra quasi finita: il blocco non servirebbe a niente
             print(f"sigla={sigla}")
             print(f"minuti={minuti}")
+            print(f"evento={uuid or ''}")   # AGGIUNTA (06/12): la cattura riconosce l'evento dall'uuid
             print(f"weekend {sigla}: cattura da {da:%d/%m %H:%M} a {a:%d/%m %H:%M} UTC, blocco di {minuti} min",
                   file=sys.stderr)
             return
