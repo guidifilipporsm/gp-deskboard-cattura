@@ -1,0 +1,37 @@
+# AGGIUNTA (15/12/2026, Filippo): banco replay AUTOMATICO dopo ogni evento catturato. Ogni ora banco_quando.py guarda
+# se e' il momento (le 7 di mattina ORA DEL CIRCUITO del giorno dopo l'ultima sessione, fino alle 15) e fa partire il
+# workflow "Banco replay" di motogp-display sull'evento. Qui perche' il repository e' pubblico: i minuti sono gratis
+# (nel privato 24 giri al giorno costerebbero ~720 dei 2000 minuti del mese). Fuori da quelle ore finisce in ~20 s.
+# Serve che il token del secret CATTURA_TOKEN abbia anche motogp-display con "Actions: Read and write".
+name: Banco automatico
+
+on:
+  schedule:
+    - cron: "47 * * * *"   # ogni ora; i minuti 47 evitano l'ora piena e i 17 della cattura
+  workflow_dispatch:
+
+concurrency:
+  group: banco-automatico
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  quando:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Librerie
+        run: pip install -q requests
+
+      - name: E' l'ora del banco?
+        env:
+          CATTURA_TOKEN: ${{ secrets.CATTURA_TOKEN }}
+        run: python banco_quando.py
