@@ -81,7 +81,26 @@ def gia_partito(sigla, dal):
     return any(x.get("display_title") == f"Banco automatico {sigla}" for x in r.json().get("workflow_runs", []))
 
 
+def avvia(sigla):
+    r = gh("POST", f"/repos/{REPO_BANCO}/actions/workflows/{WORKFLOW}/dispatches",
+           json={"ref": "main", "inputs": {"sigle": sigla, "automatico": "1"}})
+    if r.status_code not in (200, 204):
+        sys.exit(f"::error::banco di {sigla} non avviato (HTTP {r.status_code}: {r.text[:200]}). "
+                 "Il token CATTURA_TOKEN ha 'Actions: Read and write' su motogp-display?")
+    print(f"{sigla}: banco automatico AVVIATO")
+
+
 def main():
+    # AGGIUNTA (16/12): Run workflow con una sigla = parte SUBITO, senza guardare l'ora. Prova tutta la strada vera:
+    # lettura delle catture, lettura delle corse e avvio, col token del secret.
+    sigla = os.environ.get("SIGLA", "").strip().upper()
+    if sigla:
+        r = gh("GET", f"/repos/{REPO_CATTURE}/contents/dati/cattura_{sigla}/richieste.csv")
+        if r.status_code != 200:
+            sys.exit(f"::error::cattura_{sigla} non trovata nel repository delle catture (HTTP {r.status_code})")
+        gia_partito(sigla, datetime.now(timezone.utc))   # solo per provare la lettura: si ferma se il token non basta
+        avvia(sigla)
+        return
     # Prova: python banco_quando.py --prova 2026-11-30T06:30Z  (ora finta, niente GitHub ne' avvii)
     prova = sys.argv[1:2] == ["--prova"]
     adesso = datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00")) if prova else datetime.now(timezone.utc)
@@ -121,12 +140,7 @@ def main():
         if gia_partito(sigla, bersaglio.astimezone(timezone.utc) - timedelta(hours=1)):
             print(f"{sigla}: banco automatico gia' partito")
             continue
-        r = gh("POST", f"/repos/{REPO_BANCO}/actions/workflows/{WORKFLOW}/dispatches",
-               json={"ref": "main", "inputs": {"sigle": sigla, "automatico": "1"}})
-        if r.status_code != 204:
-            sys.exit(f"::error::banco di {sigla} non avviato (HTTP {r.status_code}: {r.text[:200]}). "
-                     "Il token CATTURA_TOKEN ha 'Actions: Read and write' su motogp-display?")
-        print(f"{sigla}: banco automatico AVVIATO")
+        avvia(sigla)
 
 
 if __name__ == "__main__":

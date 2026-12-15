@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "47 * * * *"   # ogni ora; i minuti 47 evitano l'ora piena e i 17 della cattura
   workflow_dispatch:
+    inputs:
+      sigla:   # AGGIUNTA (16/12): prova di tutta la strada, token compreso
+        description: "Sigla della cattura (es. VC1): il banco parte SUBITO. Vuoto = guarda l'ora come sempre"
+        required: false
+        default: ""
 
 concurrency:
   group: banco-automatico
@@ -34,4 +39,5 @@ jobs:
       - name: E' l'ora del banco?
         env:
           CATTURA_TOKEN: ${{ secrets.CATTURA_TOKEN }}
+          SIGLA: ${{ github.event.inputs.sigla }}
         run: python banco_quando.py
