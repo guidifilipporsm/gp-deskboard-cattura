@@ -6,9 +6,9 @@ AGGIUNTA (15/12/2026, Filippo: nel 2027 e' in trasferta a ogni GP e non vede il 
 DEL CIRCUITO del giorno dopo l'ultima sessione (GP: il lunedi'; test: il giorno dopo l'ultimo giorno). A quell'ora la
 cattura e' chiusa da ~5 ore (finisce 12 ore dopo l'inizio della gara, quando.py).
 
-Gira ogni ora (workflow banco.yml di questo repository: pubblico, minuti gratis). Fra le 7 e le 15 locali, se il banco
+Gira ogni ora (workflow banco.yml di questo repository: pubblico, minuti gratis). Dalle 7 locali, se il banco
 automatico di quell'evento non e' ancora partito, lo fa partire (le partenze pianificate di GitHub a volte saltano o
-ritardano: 8 ore di margine). Il fuso e' quello degli orari del BROADCAST (offset vero, trappola 1 del firmware).
+ritardano: 48 ore di margine). Il fuso e' quello degli orari del BROADCAST (offset vero, trappola 1 del firmware).
 
 Richieste: calendario (come quando.py) e un broadcast per evento finito da meno di 4 giorni; API di GitHub per la
 cartella della cattura (catture_uuid.json) e per le corse del banco. Token: CATTURA_TOKEN (lettura del repository
@@ -30,7 +30,9 @@ REPO_BANCO = f"{PROPRIETARIO}/motogp-display"
 REPO_CATTURE = f"{PROPRIETARIO}/motogp-ricognizione-api"
 WORKFLOW = "banco-replay.yml"
 ORA_LOCALE = 7                    # le 7 di mattina, ora del circuito
-MARGINE = timedelta(hours=8)      # fino alle 15 locali, se le partenze di GitHub saltano
+# CORRETTO (18/12): era 8 ore. Misurato 16-18/12: con "ogni ora" GitHub parte ogni 4-11 ore, il banco poteva saltare.
+# Nessun doppione: gia_partito() guarda le corse gia' fatte.
+MARGINE = timedelta(hours=48)
 
 
 def gh(metodo, percorso, **kw):
@@ -46,8 +48,7 @@ def fine_locale(ev):
     """Inizio dell'ultima sessione col fuso del circuito (offset del broadcast), None se non si sa."""
     toad = ev.get("toad_api_uuid") or ev.get("id")
     try:
-        r = requests.get(f"{quando.BROADCAST}/events/{toad}", headers=quando.HEADERS, timeout=30)
-        r.raise_for_status()
+        r = quando.chiedi(f"{quando.BROADCAST}/events/{toad}")   # MODIFICATO (18/12): 3 tentativi
         inizi = [datetime.fromisoformat(b["date_start"]) for b in r.json().get("broadcasts") or []
                  if b.get("type") == "SESSION" and b.get("date_start")]
         inizi = [x for x in inizi if x.tzinfo is not None]
@@ -104,8 +105,7 @@ def main():
     # Prova: python banco_quando.py --prova 2026-11-30T06:30Z  (ora finta, niente GitHub ne' avvii)
     prova = sys.argv[1:2] == ["--prova"]
     adesso = datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00")) if prova else datetime.now(timezone.utc)
-    s = requests.get(f"{quando.RESULTS}/results/seasons", headers=quando.HEADERS, timeout=20)
-    s.raise_for_status()
+    s = quando.chiedi(f"{quando.RESULTS}/results/seasons")   # MODIFICATO (18/12): 3 tentativi
     stagioni = quando.lista(s.json(), "seasons")
     cur = next((x for x in stagioni if x.get("current")), None) or max(stagioni, key=lambda x: x.get("year", 0))
     anno = cur.get("year", 0)

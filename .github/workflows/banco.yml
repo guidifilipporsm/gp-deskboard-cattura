@@ -1,5 +1,5 @@
 # AGGIUNTA (15/12/2026, Filippo): banco replay AUTOMATICO dopo ogni evento catturato. Ogni ora banco_quando.py guarda
-# se e' il momento (le 7 di mattina ORA DEL CIRCUITO del giorno dopo l'ultima sessione, fino alle 15) e fa partire il
+# se e' il momento (le 7 di mattina ORA DEL CIRCUITO del giorno dopo l'ultima sessione, 48 ore di margine) e fa partire il
 # workflow "Banco replay" di motogp-display sull'evento. Qui perche' il repository e' pubblico: i minuti sono gratis
 # (nel privato 24 giri al giorno costerebbero ~720 dei 2000 minuti del mese). Fuori da quelle ore finisce in ~20 s.
 # Serve che il token del secret CATTURA_TOKEN abbia anche motogp-display con "Actions: Read and write".

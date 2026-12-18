@@ -19,6 +19,7 @@ sua finestra parte alla fine di quella del GP: prima il blocco del GP (fino a 5 
 prime ore.
 """
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -35,6 +36,25 @@ HEADERS = {
 }
 
 
+ATTESE_S = (30, 60)   # attese fra un tentativo e l'altro: larghe, mai retry stretti (WAF)
+
+
+def chiedi(url, timeout=30):
+    """AGGIUNTA (18/12): GET con 3 tentativi distanziati. La notte del 18/12 l'API ha risposto 401 a una richiesta
+    sola (stagioni) e la corsa e' fallita; quella dopo era a posto. Se falliscono tutti e tre l'errore esce come prima
+    (requests.RequestException): un guasto vero deve vedersi."""
+    for attesa in ATTESE_S + (None,):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=timeout)
+            r.raise_for_status()
+            return r
+        except requests.RequestException as e:
+            if attesa is None:
+                raise
+            print(f"richiesta non riuscita ({e}): riprovo fra {attesa} s", file=sys.stderr)
+            time.sleep(attesa)
+
+
 def lista(x, chiave):
     return x if isinstance(x, list) else (x or {}).get(chiave, [])
 
@@ -43,8 +63,7 @@ def ultima_sessione(ev):
     """Inizio (UTC) dell'ultima sessione dell'evento dal broadcast, None se non si sa."""
     toad = ev.get("toad_api_uuid") or ev.get("id")
     try:
-        r = requests.get(f"{BROADCAST}/events/{toad}", headers=HEADERS, timeout=30)
-        r.raise_for_status()
+        r = chiedi(f"{BROADCAST}/events/{toad}")   # MODIFICATO (18/12): 3 tentativi
         inizi = [datetime.fromisoformat(b["date_start"]) for b in r.json().get("broadcasts") or []
                  if b.get("type") == "SESSION" and b.get("date_start")]
         return max(inizi).astimezone(timezone.utc) if inizi else None
@@ -101,8 +120,7 @@ def uuid_di(ev):
 
 def main():
     adesso = datetime.now(timezone.utc)
-    s = requests.get(f"{RESULTS}/results/seasons", headers=HEADERS, timeout=20)
-    s.raise_for_status()
+    s = chiedi(f"{RESULTS}/results/seasons")   # MODIFICATO (18/12): 3 tentativi
     stagioni = lista(s.json(), "seasons")
     cur = next((x for x in stagioni if x.get("current")), None) or max(stagioni, key=lambda x: x.get("year", 0))
     # CORRETTO (29/10, pausa invernale): anche i TEST, e anche la stagione DOPO la corrente: il test dopo
